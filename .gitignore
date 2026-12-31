@@ -1,0 +1,5 @@
+# Things people upload and debug files don't belong here
+/uploadedpics/*
+!/uploadedpics/.htaccess
+comparisons.json
+debug.log

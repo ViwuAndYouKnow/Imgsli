@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Imageslider</title>
 <link rel="icon" href="data:,">
-<script>/* shared pages: hide the placeholder images before first paint */if (/[?&]id=/.test(location.search)) document.documentElement.classList.add("shared");</script>
+<script>/* shared pages: hide the placeholder images before first paint */if (/[?&]id=/.test(location.search) || /\/[a-f0-9]{32}$/.test(location.pathname)) document.documentElement.classList.add("shared");</script>
 <style>
   :root {
     --bg: #0a0c0f;
@@ -16,6 +16,7 @@
     --err: #ff6b6b;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; overflow: hidden; }
   body {
     background: var(--bg);
@@ -404,7 +405,7 @@
       <span class="result-note">expires in 7 days</span>
     </div>
 
-    <p class="hint">drop images anywhere &middot; drop on one side to replace it &middot; scroll to zoom &middot; drag image to pan &middot; double-click to reset</p>
+    <p class="hint">drop or paste images anywhere &middot; drop on one side to replace it &middot; scroll or pinch to zoom &middot; drag image to pan &middot; double-click to reset</p>
   </div>
 </div>
 
@@ -417,6 +418,8 @@
   var imgBefore = $("imgBefore"), imgAfter = $("imgAfter");
   var zoomBadge = $("zoomBadge"), panel = $("panel");
   var files = { before: null, after: null };
+  // a link looks like /2adb2f94... or, on servers that can't do that, like ?id=2adb2f94...
+  var shareId = new URLSearchParams(location.search).get("id") || (location.pathname.match(/\/([a-f0-9]{32})$/) || [])[1];
 
   // built-in SVG placeholders (captured before anything swaps the srcs)
   var FB_B = imgBefore.src, FB_A = imgAfter.src;
@@ -538,10 +541,22 @@
 
   /* ---- pointer: slider vs pan ---- */
   var mode = null, lastX = 0, lastY = 0;
+  var fingers = {}, spread = 0; // two fingers zoom and move at the same time
+
+  function twoFingers() {
+    var ids = Object.keys(fingers);
+    if (ids.length < 2) return null;
+    var a = fingers[ids[0]], b = fingers[ids[1]];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, far: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
 
   viewer.addEventListener("pointerdown", function (e) {
     // let UI elements inside the viewer handle their own clicks
     if (e.target.closest(".panel, .zoom-badge, .panel-toggle")) return;
+
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var two = twoFingers();
+    if (two) { mode = "pinch"; lastX = two.x; lastY = two.y; spread = two.far; viewer.setPointerCapture(e.pointerId); e.preventDefault(); return; }
 
     if (e.target.closest(".handle")) mode = "slider";
     else if (s > 1) mode = "pan";
@@ -554,8 +569,16 @@
   });
 
   viewer.addEventListener("pointermove", function (e) {
+    if (fingers[e.pointerId]) fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
     if (!mode) return;
-    if (mode === "slider") {
+    if (mode === "pinch") {
+      var two = twoFingers();
+      if (!two) return;
+      tx += two.x - lastX;
+      ty += two.y - lastY;
+      zoomAt(two.x, two.y, two.far / spread);
+      lastX = two.x; lastY = two.y; spread = two.far;
+    } else if (mode === "slider") {
       setPos(eventToPct(e.clientX));
     } else {
       tx += e.clientX - lastX;
@@ -566,8 +589,9 @@
     }
   });
 
-  function endPointer() {
-    mode = null;
+  function endPointer(e) {
+    delete fingers[e.pointerId];
+    mode = null; // after a pinch the finger that stays does nothing, so the picture doesn't jump
     viewer.classList.remove("panning");
   }
   viewer.addEventListener("pointerup", endPointer);
@@ -597,10 +621,15 @@
 
   /* ================= file selection ================= */
   var IMG_RE = /^image\/(png|jpeg|gif|webp|avif|bmp)$/;
+  var MAX_SIZE = 10 * 1024 * 1024; // same as in upload.php
 
   function selectFile(side, file) {
     if (!IMG_RE.test(file.type)) {
       showError("Only PNG, JPG, GIF, WebP, AVIF or BMP images are allowed.");
+      return;
+    }
+    if (file.size > MAX_SIZE) {
+      showError(file.name + " is " + (file.size / 1048576).toFixed(1) + " MB. The limit is 10 MB per image.");
       return;
     }
     files[side] = file;
@@ -618,7 +647,9 @@
     subText(side);
 
     hideError();
+    $("result").classList.remove("show"); // the old link is for the old pair
     $("createBtn").disabled = !(files.before && files.after);
+    $("createBtn").textContent = "Create link";
   }
 
   function subText(side) {
@@ -641,14 +672,15 @@
       return;
     }
 
+    // two images always fill both sides
+    if (imgs.length >= 2) {
+      selectFile("before", imgs[0]);
+      selectFile("after", imgs[1]);
+      return;
+    }
+    // both slots full: one image replaces its side
     if (files.before && files.after) {
-      // both slots full: two images replace both, one image replaces its side
-      if (imgs.length >= 2) {
-        selectFile("before", imgs[0]);
-        selectFile("after", imgs[1]);
-      } else {
-        selectFile(side || "before", imgs[0]);
-      }
+      selectFile(side || "before", imgs[0]);
       return;
     }
 
@@ -723,6 +755,13 @@
     handleFiles(e.dataTransfer.files, side);
   });
 
+  /* ---- paste a screenshot: first one goes to before, the next to after ---- */
+  window.addEventListener("paste", function (e) {
+    if (shareId || !e.clipboardData || !e.clipboardData.files.length) return;
+    e.preventDefault();
+    handleFiles(e.clipboardData.files, files.before ? "after" : "before");
+  });
+
   /* ================= panel toggle ================= */
   $("panelToggle").addEventListener("click", function () {
     var hidden = panel.classList.toggle("hidden");
@@ -741,30 +780,45 @@
     var fd = new FormData();
     fd.append("before", files.before);
     fd.append("after", files.after);
+    var sent = [files.before, files.after];
 
-    fetch("upload.php", { method: "POST", body: fd })
-      .then(function (r) {
-        return r.text().then(function (text) {
-          console.log("[compare] upload.php responded " + r.status + ":", text);
-          var d = null;
-          try { d = JSON.parse(text); } catch (e) { /* not JSON */ }
-          if (!d) throw new Error("Server error " + r.status + (text ? ": " + text.slice(0, 200) : " (empty response)"));
-          return { ok: r.ok, d: d };
-        });
-      })
-      .then(function (res) {
-        if (!res.ok || !res.d.ok) throw new Error(res.d.error || "Upload failed");
-        $("linkInput").value = res.d.link;
+    // do short links work here? They need the .htaccess file. Asked now, so the answer is ready after the upload
+    var folder = new URL(".", location.href).href;
+    var shortLinks = fetch(folder + "0".repeat(32), { method: "HEAD" }).then(function (r) {
+      return r.ok && /html/.test(r.headers.get("Content-Type"));
+    }).catch(function () { return false; });
+
+    // XMLHttpRequest instead of fetch, because it can tell how far it is
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "upload.php");
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) btn.textContent = e.loaded < e.total ? "Uploading " + Math.floor(e.loaded / e.total * 100) + "%" : "Almost done\u2026";
+    };
+    xhr.onload = function () {
+      var d = null;
+      try { d = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+      if (/\.github\.io$/.test(location.hostname)) return done("This is only the demo, it can't make links. Put it on your own server for that.");
+      if (!d || !d.ok) return done((d && d.error) || "The server gave a strange answer (" + xhr.status + "). Try again.");
+      shortLinks.then(function (yes) {
+        $("linkInput").value = folder + (yes ? "" : "index.html?id=") + d.id;
         $("result").classList.add("show");
+        done();
         copyLink(function (ok) {
-          toast(ok ? "Link copied to clipboard" : "Link created \u2014 press Copy", ok ? "ok" : "err");
+          toast(ok ? "Link copied to clipboard" : "Link created \u2014 press Copy", "ok");
         });
-      })
-      .catch(function (e) { showError(e.message); })
-      .finally(function () {
-        btn.disabled = !(files.before && files.after);
-        btn.textContent = "Create link";
       });
+    };
+    xhr.onerror = function () { done("No connection to the server. Your images are still here, try again."); };
+    xhr.send(fd);
+
+    function done(error) {
+      var same = sent[0] === files.before && sent[1] === files.after;
+      // the same pair doesn't need a second link
+      btn.disabled = !error && same;
+      btn.textContent = !error && same ? "Link created" : "Create link";
+      if (!same) $("result").classList.remove("show");
+      if (error) showError(error);
+    }
   });
 
   function copyLink(cb) {
@@ -790,8 +844,6 @@
   });
 
   /* ================= shared view (?id=...) ================= */
-  var params = new URLSearchParams(location.search);
-  var shareId = params.get("id");
 
   // first visit: show the bundled sample images (preloaded, swapped in
   // together). Any side that fails to load falls back to the built-in
@@ -836,7 +888,7 @@
         }
         var hint = $("sharedHint");
         hint.textContent = "expires in " + when +
-          "  \u00b7  scroll to zoom, drag to pan, double-click to reset";
+          "  \u00b7  scroll or pinch to zoom, drag to pan, double-click to reset";
         hint.classList.add("show");
         setTimeout(function () { hint.classList.remove("show"); }, 6000);
       })

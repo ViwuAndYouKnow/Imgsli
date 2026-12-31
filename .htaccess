@@ -1,0 +1,11 @@
+RewriteEngine On
+
+# Finds out which folder this is in, so it works anywhere without changes
+RewriteCond %{REQUEST_URI}::$1 ^(.*?/)(.*)::\2$
+RewriteRule ^(.*)$ - [E=HERE:%1]
+
+# Logs are nobody else's business
+RewriteRule \.(json|log)$ - [F]
+
+# Short links: /2adb2f94... shows index.html, the address stays the same
+RewriteRule ^[a-f0-9]{32}$ %{ENV:HERE}index.html [L]
