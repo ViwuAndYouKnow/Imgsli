@@ -6,7 +6,7 @@
 
 Drop in 2 to 8 images. Drag the slider. Zoom in. Pan around. Compare & share with links that automatically expire after 7 days. Preview: **[Live Demo](https://viwuandyouknow.github.io/Imgsli/)**
 
-![Preview](docs/preview.png)
+![Preview](docs/screenshot.png)
 
 ---
 
