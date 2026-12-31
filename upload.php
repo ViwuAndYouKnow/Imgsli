@@ -1,13 +1,16 @@
 <?php
-// Stores two pictures for 7 days and hands out a secret link to them.
+// Stores 2 to 8 pictures for 7 days and hands out a secret link to them.
 // There is no database: the file names are the list, and the age of a file decides when it goes.
 // Works on PHP 7.0 and newer.
 
 define('DIR', __DIR__ . '/uploadedpics');
+define('MAX_PICTURES', 8);                    // in one link. Change it in index.html too
 define('MAX_SIZE', 10 * 1024 * 1024);          // 10 MB per picture
 define('TTL', 7 * 86400);                      // keep them for 7 days
 define('MAX_TOTAL', 1024 * 1024 * 1024);       // 1 GB for everything together, so nobody can fill the server
 define('MAX_PER_HOUR', 30);                    // links one visitor can make in an hour
+define('KEEP_LOG', true);                      // links.log: when links were made, and whether their pictures really got deleted
+define('TIMEZONE', 'Europe/Oslo');             // for the times in the logs
 define('DEBUG', false);                        // true: writes debug.log and turns on ?diag=1. Turn it off again afterwards
 
 $MIME_EXT = array(
@@ -15,11 +18,31 @@ $MIME_EXT = array(
     'image/webp' => 'webp', 'image/avif' => 'avif', 'image/bmp' => 'bmp', 'image/x-ms-bmp' => 'bmp',
 );
 
+@date_default_timezone_set(TIMEZONE);
 header('X-Content-Type-Options: nosniff');
 header('X-Robots-Tag: noindex');
 
 function dbg($msg) {
     if (DEBUG) @file_put_contents(__DIR__ . '/debug.log', date('Y-m-d H:i:s') . ' ' . $msg . "\n", FILE_APPEND | LOCK_EX);
+}
+// Only the first 8 characters of a link, so nobody can open it with what's in here. Keeps the last 500 lines or so
+function note($what, $id, $text) {
+    if (!KEEP_LOG) return;
+    $log = __DIR__ . '/links.log';
+    if (@filesize($log) > 60000) @file_put_contents($log, implode('', array_slice(file($log), -500)), LOCK_EX);
+    @file_put_contents($log, date('Y-m-d H:i:s') . '  ' . str_pad($what, 8) . substr($id, 0, 8) . '...  ' . $text . "\n", FILE_APPEND | LOCK_EX);
+}
+function how_many($n) { return $n . ($n === 1 ? ' picture' : ' pictures'); }
+// Deletes files of one link and looks if they are really gone
+function throw_away($id, $files, $why) {
+    $gone = 0; $left = 0;
+    foreach ($files as $file) {
+        @unlink($file); clearstatcache(true, $file);
+        if (file_exists($file)) $left++; elseif (substr($file, -10) !== '_info.json') $gone++;
+    }
+    if ($left) note('FAILED', $id, "$left files could not be deleted ($why)");
+    else note('DELETED', $id, how_many($gone) . " gone from the server ($why)");
+    return !$left;
 }
 function json_out($payload, $code = 200) {
     http_response_code($code);
@@ -46,17 +69,27 @@ function bytes($text) {
 }
 function limit_text() { return round(min(MAX_SIZE, bytes(ini_get('upload_max_filesize')), bytes(ini_get('post_max_size')) / 2) / 1048576, 1) . ' MB'; }
 
-// The picture of one side, or null when it isn't there or is too old
-function picture($id, $side) {
-    foreach (glob(DIR . "/{$id}_{$side}.*") ?: array() as $file) if (filemtime($file) + TTL > time()) return $file;
-    return null;
+// All pictures of a link in the right order, or nothing when it is too old. Older links call them before and after
+function pictures($id) {
+    $found = array();
+    foreach (array_merge(range(1, MAX_PICTURES), array('before', 'after')) as $n) {
+        foreach (glob(DIR . "/{$id}_{$n}.*") ?: array() as $file) if (filemtime($file) + TTL > time()) $found[] = $file;
+    }
+    return count($found) > 1 ? $found : array();
+}
+// The names of the pictures and the key to delete them
+function info($id) {
+    $info = json_decode((string)@file_get_contents(DIR . "/{$id}_info.json"), true);
+    return is_array($info) ? $info : array();
 }
 // Throws away what is too old and tells how much space the rest takes
 function clean_up() {
-    $total = 0;
+    $total = 0; $old = array();
     foreach (glob(DIR . '/*_*.*') ?: array() as $file) {
-        if (@filemtime($file) + TTL <= time()) @unlink($file); else $total += (int)@filesize($file);
+        $made = @filemtime($file);
+        if ($made && $made + TTL <= time()) $old[strtok(basename($file), '_')][] = $file; else $total += (int)@filesize($file);
     }
+    foreach ($old as $id => $files) throw_away((string)$id, $files, round(TTL / 86400) . ' days are up');
     return $total;
 }
 // Counts links per visitor. Only a scrambled version of the address is kept, for an hour
@@ -163,12 +196,14 @@ if (DEBUG && isset($_GET['diag'])) json_out(array(
 /* ---------- open a link ---------- */
 if ($method === 'GET' || $method === 'HEAD') {
     $id = isset($_GET['id']) && is_string($_GET['id']) ? $_GET['id'] : '';
-    $before = $after = null;
-    if (preg_match('/\A[a-f0-9]{32}\z/', $id)) { $before = picture($id, 'before'); $after = picture($id, 'after'); }
-    if (!$before || !$after) fail('This link has expired or never existed.', 404);
+    if (!isset($_GET['img'])) clean_up();     // every visit takes out what is too old
+    $files = preg_match('/\A[a-f0-9]{32}\z/', $id) ? pictures($id) : array();
+    if (!$files) fail('This link has expired or never existed.', 404);
 
     if (isset($_GET['img'])) {
-        $file = $_GET['img'] === 'after' ? $after : $before;
+        $n = $_GET['img'] === 'before' ? 1 : ($_GET['img'] === 'after' ? 2 : (int)$_GET['img']);
+        if (!isset($files[$n - 1])) fail('This picture does not exist.', 404);
+        $file = $files[$n - 1];
         header('Content-Type: ' . (array_search(pathinfo($file, PATHINFO_EXTENSION), $MIME_EXT, true) ?: 'application/octet-stream'));
         header('Content-Length: ' . filesize($file));
         header("Content-Security-Policy: default-src 'none'; sandbox");
@@ -176,36 +211,57 @@ if ($method === 'GET' || $method === 'HEAD') {
         if ($method === 'GET') readfile($file);
         exit;
     }
-    json_out(array('ok' => true, 'expiresAt' => min(filemtime($before), filemtime($after)) + TTL));
+    $info = info($id);
+    $names = isset($info['names']) ? $info['names'] : array('before', 'after');
+    json_out(array('ok' => true, 'expiresAt' => min(array_map('filemtime', $files)) + TTL, 'names' => array_slice(array_pad($names, count($files), ''), 0, count($files))));
 }
 
 /* ---------- make a link ---------- */
 if ($method !== 'POST') fail('Method not allowed.', 405);
-if (empty($_FILES) && !empty($_SERVER['CONTENT_LENGTH'])) fail('Too large. The limit is ' . limit_text() . ' per picture.', 413, $_SERVER['CONTENT_LENGTH']);
-if (!isset($_FILES['before'], $_FILES['after'])) fail('Both pictures are needed.', 422);
 
-$pictures = array();
-foreach (array('before', 'after') as $side) {
-    $f = $_FILES[$side];
-    if (!is_int($f['error'])) fail('One picture per side, please.', 422);
-    if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE || $f['size'] > MAX_SIZE) fail("The $side picture is too large. The limit is " . limit_text() . '.', 413);
-    if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) fail("The $side picture didn't arrive. Try again.", 422, 'code ' . $f['error']);
+// Throwing a link away early. Only the browser that made it knows the key
+if (isset($_POST['delete'], $_POST['key']) && is_string($_POST['delete']) && is_string($_POST['key'])) {
+    $id = $_POST['delete'];
+    $info = preg_match('/\A[a-f0-9]{32}\z/', $id) ? info($id) : array();
+    if (empty($info['key']) || !hash_equals($info['key'], hash('sha256', $_POST['key']))) fail('This link is already gone.', 404);
+    if (!throw_away($id, glob(DIR . "/{$id}_*") ?: array(), 'delete button')) fail("Some of it couldn't be deleted. Try again.", 500);
+    json_out(array('ok' => true));
+}
+
+if (empty($_FILES) && !empty($_SERVER['CONTENT_LENGTH'])) fail('Too large. The server takes ' . round(bytes(ini_get('post_max_size')) / 1048576) . ' MB in total.', 413, $_SERVER['CONTENT_LENGTH']);
+$sent = isset($_FILES['pictures']) && is_array($_FILES['pictures']['error']) ? $_FILES['pictures'] : array('error' => array());
+$count = count($sent['error']);
+if ($count < 2) fail('At least two pictures are needed.', 422);
+if ($count > MAX_PICTURES) fail('That is too many. The limit is ' . MAX_PICTURES . ' pictures.', 422);
+
+$pictures = array(); $names = array(); $size = 0;
+for ($i = 0; $i < $count; $i++) {
+    $what = 'Picture ' . ($i + 1);
+    $error = isset($sent['error'][$i]) ? $sent['error'][$i] : -1;
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE || ($error === UPLOAD_ERR_OK && $sent['size'][$i] > MAX_SIZE)) fail("$what is too large. The limit is " . limit_text() . '.', 413);
+    if ($error !== UPLOAD_ERR_OK || !is_uploaded_file($sent['tmp_name'][$i])) fail("$what didn't arrive. Try again.", 422, 'code ' . json_encode($error));
     $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $mime = $finfo->file($f['tmp_name']);
+    $mime = $finfo->file($sent['tmp_name'][$i]);
     if (!isset($MIME_EXT[$mime])) fail('Only PNG, JPG, GIF, WebP, AVIF or BMP pictures are allowed.', 415, $mime);
-    $clean = without_secrets((string)file_get_contents($f['tmp_name']), $mime);
-    if ($clean === null) fail("The $side picture seems to be damaged.", 422, $mime);
-    $pictures[$side] = array($MIME_EXT[$mime], $clean);
+    $clean = without_secrets((string)file_get_contents($sent['tmp_name'][$i]), $mime);
+    if ($clean === null) fail("$what seems to be damaged.", 422, $mime);
+    $pictures[$i + 1] = array($MIME_EXT[$mime], $clean);
+    $size += strlen($clean);
+    // At most 40 characters of normal text
+    $name = isset($_POST['names'][$i]) && is_string($_POST['names'][$i]) ? $_POST['names'][$i] : '';
+    $names[] = preg_match('/\A[^\p{C}]{0,40}/u', $name, $m) ? trim($m[0]) : '';
 }
 if (too_many()) fail("That's a lot of links. Try again in an hour.", 429);
-if (clean_up() + strlen($pictures['before'][1]) + strlen($pictures['after'][1]) > MAX_TOTAL) fail('The server is full right now. Try again tomorrow.', 507);
+if (clean_up() + $size > MAX_TOTAL) fail('The server is full right now. Try again tomorrow.', 507);
 
 $id = bin2hex(random_bytes(16));
-foreach ($pictures as $side => $p) {
-    if (@file_put_contents(DIR . "/{$id}_{$side}.{$p[0]}", $p[1]) !== strlen($p[1])) {
+$key = bin2hex(random_bytes(16));
+$pictures['info'] = array('json', json_encode(array('names' => $names, 'key' => hash('sha256', $key))));
+foreach ($pictures as $n => $p) {
+    if (@file_put_contents(DIR . "/{$id}_{$n}.{$p[0]}", $p[1]) !== strlen($p[1])) {
         foreach (glob(DIR . "/{$id}_*") ?: array() as $half) @unlink($half);
         fail('Could not store the pictures.', 500);
     }
 }
-dbg('CREATED ' . $id);
-json_out(array('ok' => true, 'id' => $id));
+note('CREATED', $id, how_many($count) . ', ' . round($size / 1048576, 1) . ' MB');
+json_out(array('ok' => true, 'id' => $id, 'key' => $key));

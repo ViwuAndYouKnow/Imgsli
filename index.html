@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Imageslider</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CclipPath id='t'%3E%3Crect width='32' height='32' rx='7'/%3E%3C/clipPath%3E%3CclipPath id='l'%3E%3Cpath d='M0 0h16v32H0z'/%3E%3C/clipPath%3E%3CclipPath id='r'%3E%3Cpath d='M16 0h16v32H16z'/%3E%3C/clipPath%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop stop-color='%236a7bff'/%3E%3Cstop offset='1' stop-color='%23ff9e8a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg clip-path='url(%23t)'%3E%3Cg clip-path='url(%23l)'%3E%3Cpath d='M0 0h32v32H0z' fill='%23737b8c'/%3E%3Ccircle cx='23.5' cy='9' r='4' fill='%23d5d9e0'/%3E%3Cpath d='M-2 32 11 11l9 13 4-5 10 13z' fill='%233a4150'/%3E%3C/g%3E%3Cg clip-path='url(%23r)'%3E%3Cpath d='M0 0h32v32H0z' fill='url(%23g)'/%3E%3Ccircle cx='23.5' cy='9' r='4' fill='%23fff1b8'/%3E%3Cpath d='M-2 32 11 11l9 13 4-5 10 13z' fill='%233b2f73'/%3E%3C/g%3E%3Cpath d='M15 0h2v32h-2z' fill='%23fff'/%3E%3C/g%3E%3C/svg%3E">
 <script>/* shared pages: hide the placeholder images before first paint */if (/[?&]id=/.test(location.search) || /\/[a-f0-9]{32}$/.test(location.pathname)) document.documentElement.classList.add("shared");</script>
 <style>
   :root {
@@ -37,10 +37,19 @@
   .viewer.zoomed { cursor: grab; }
   .viewer.panning { cursor: grabbing; }
 
-  /* the stage is what gets zoomed/panned */
+  /* what changed glows, the rest of the picture is dark and grey */
+  #heat { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; animation: rise-in .2s ease; }
+  #heat.sharp { image-rendering: pixelated; }
+  @keyframes rise-in { from { opacity: 0; } }
+  /* a frame around small changes, or you would never find them */
+  .spot { position: absolute; left: 0; top: 0; z-index: 2; border: 2px solid #ffc857; border-radius: 6px; box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000; pointer-events: none; animation: pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .45; } }
+  .viewer.whole .handle, .viewer.diff .handle { display: none; }
+  .viewer.diff { cursor: default; } .viewer.diff.zoomed { cursor: grab; }
+
+  /* the stage is exactly as big as the picture (see layout() below) and is what gets zoomed/panned */
   .stage {
     position: absolute;
-    inset: 0;
     transform-origin: 0 0;
     will-change: transform;
   }
@@ -52,19 +61,22 @@
     object-fit: contain;
     pointer-events: none;
   }
+  .stage img { clip-path: inset(0 50% 0 0); }
   .stage .top { clip-path: inset(0 0 0 50%); }
   /* shared pages: no placeholder flash — images stay hidden until the
      real pair is swapped in by the main script */
   html.shared .stage img { visibility: hidden; }
 
+  /* close up you want to see the real pixels, not a blur */
+  .stage img.sharp { image-rendering: pixelated; }
+
   /* slider: rendered in screen space (outside the scaled stage) so it
-     stays perfectly crisp at any zoom level */
+     stays perfectly crisp at any zoom level. It is as tall as the picture */
   .handle {
     position: absolute;
-    top: 0; bottom: 0;
-    left: 50%;
-    width: 26px;
-    transform: translateX(-50%);
+    top: 0; left: 0;
+    width: 44px;
+    margin-left: -22px;
     z-index: 2;
     cursor: ew-resize;
   }
@@ -72,44 +84,46 @@
     content: "";
     position: absolute;
     top: 0; bottom: 0;
-    left: 50%;
+    left: 21px;
     width: 2px;
-    transform: translateX(-50%);
-    background: rgba(255, 255, 255, .4);
+    background: rgba(255, 255, 255, .85);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .18);
   }
-  .handle::after {
-    content: "";
+  .handle svg {
     position: absolute;
     top: 50%; left: 50%;
-    width: 12px; height: 12px;
-    background: rgba(255, 255, 255, .92);
+    width: 36px; height: 36px;
+    margin: -18px 0 0 -18px;
     border-radius: 50%;
-    transform: translate(-50%, -50%);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 1px 4px rgba(0,0,0,.4);
+    background: rgba(255, 255, 255, .95);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 2px 8px rgba(0, 0, 0, .35);
+    transition: transform .15s ease;
   }
+  .viewer.sliding .handle svg { transform: scale(.86); }
 
+  /* the names sit in the corners of the picture and make room for the slider */
   .tag {
     position: absolute;
-    top: 12px;
+    top: 0; left: 0;
     padding: 3px 10px;
-    background: rgba(0,0,0,.5);
+    background: rgba(0,0,0,.55);
     border-radius: 99px;
     font-size: 12px;
     letter-spacing: .04em;
     color: var(--text);
-    z-index: 3;
+    z-index: 1;
     pointer-events: none;
-    opacity: .8;
+    transition: opacity .15s;
+    max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .tag.l { left: 12px; }
-  .tag.r { right: 12px; }
+  .tag.away { opacity: 0; }
 
   .zoom-badge {
     position: absolute;
-    top: 46px;
     right: 12px;
-    padding: 3px 10px;
-    background: rgba(0,0,0,.5);
+    padding: 4px 12px;
+    background: rgba(0,0,0,.6);
+    border: 1px solid var(--border);
     border-radius: 99px;
     font-size: 12px;
     color: var(--text);
@@ -120,23 +134,70 @@
   .zoom-badge.show { display: block; }
 
   /* ---- panel toggle (top center) ---- */
-  .panel-toggle {
+  .bar {
     position: absolute;
     top: 10px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 6;
-    background: rgba(0,0,0,.5);
+    display: flex;
+    gap: 6px;
+  }
+  .bar button {
+    background: rgba(12,14,18,.72);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 99px;
     padding: 4px 14px;
     font: 400 12px/1.6 system-ui, sans-serif;
+    white-space: nowrap;
     cursor: pointer;
+    touch-action: none;
+    -webkit-touch-callout: none;
   }
-  .panel-toggle:hover { background: rgba(40,44,52,.8); }
-  body.shared .panel-toggle { display: none; }
+  .bar button:hover { background: rgba(40,44,52,.9); opacity: 1; }
+  .bar button[aria-pressed=true] { background: #fff; color: #000; border-color: #fff; }
+  body.shared #panelToggle { display: none; }
 
+  /* ---- the row of pictures, only when there are more than two ---- */
+  .cards { display: flex; gap: 10px; flex: 0 1 auto; min-width: 0; }
+  .card { position: relative; flex: 0 1 auto; width: 156px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: #161a21; transition: border-color .15s; }
+  .card:hover { border-color: #4a5262; } .card.on { border-color: #7d8796; } .card:focus-within { border-color: #aab2c0; }
+  .card .pic { position: relative; height: 76px; border-radius: 9px 9px 0 0; overflow: hidden; background: #000; }
+  .card img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .55; transition: opacity .15s; }
+  .card.on img, .card:hover img { opacity: 1; }
+  /* left and right on every picture: white is the one you see now */
+  .card .side { position: absolute; bottom: 5px; height: 22px; padding: 0 9px; border: 0; border-radius: 99px; background: rgba(12,14,18,.78); color: #cfd3da; font: 400 12px/22px system-ui, sans-serif; cursor: pointer; }
+  .card .side.l { left: 5px; } .card .side.r { right: 5px; }
+  .card .side:hover { background: #2a303a; color: #fff; }
+  .card .side[aria-pressed=true] { background: #fff; color: #000; }
+  /* names you can change: a real field with a pencil, so nobody has to guess */
+  .rename { display: flex; align-items: center; gap: 6px; color: var(--dim); cursor: text; }
+  .rename svg { flex: none; order: 1; width: 12px; height: 12px; opacity: .7; transition: opacity .15s; }
+  .rename:hover svg { opacity: 1; color: var(--text); } .rename:focus-within svg { opacity: 0; }
+  .rename input { display: block; flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: 500 14px/20px system-ui, sans-serif; text-overflow: ellipsis; }
+  .rename input::selection { background: #3d6fd6; color: #fff; }
+  .card .rename { padding: 6px 10px 7px; border-radius: 0 0 9px 9px; } .card .rename:hover, .card .rename:focus-within { background: #20252e; }
+  .drop .rename { margin: 0 0 1px -7px; padding: 2px 7px; border-radius: 6px; } .drop .rename input { display: block; } .drop .rename:hover, .drop .rename:focus-within { background: rgba(255,255,255,.08); }
+
+  /* ---- the names in the corners: click one to pick another picture for that side ---- */
+  button.tag { border: 0; pointer-events: auto; cursor: pointer; font: 400 12px/1.5 system-ui, sans-serif; z-index: 4; }
+  button.tag:disabled { opacity: 1; cursor: inherit; pointer-events: none; } button.tag.away { opacity: 0; pointer-events: none; }
+  button.tag:not(:disabled) { padding: 5px 26px 5px 12px; background: rgba(12,14,18,.82) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 .5l3 3 3-3' fill='none' stroke='%23e8eaed' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 11px center; box-shadow: 0 0 0 1px var(--border); }
+  button.tag:not(:disabled):hover, button.tag[aria-expanded=true] { opacity: 1; background-color: #2a303a; }
+  .menu { position: absolute; left: 0; top: 0; z-index: 7; width: 210px; max-height: 60%; overflow-y: auto; padding: 5px; background: rgba(12,14,18,.96); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5); scrollbar-width: thin; }
+  .menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px; border-radius: 8px; background: none; color: var(--dim); font: 400 12.5px/1.3 system-ui, sans-serif; text-align: left; }
+  .menu button:hover { background: rgba(255,255,255,.07); color: var(--text); opacity: 1; }
+  .menu button[aria-checked=true] { background: #fff; color: #000; }
+  .menu img { flex: none; width: 54px; height: 34px; object-fit: cover; border-radius: 5px; background: #000; }
+  .menu span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .card .x { position: absolute; z-index: 1; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: #1a1e25; color: var(--text); font: 400 13px/18px system-ui, sans-serif; opacity: 0; }
+  .card:hover .x, .card .x:focus-visible { opacity: 1; }
+  @media (hover: none) { .card .x { opacity: 1; } }
+  .more { flex: 0 0 62px; min-height: 62px; border: 1px dashed var(--border); border-radius: 10px; background: rgba(255,255,255,.04); color: var(--dim); font: 400 11.5px/1.3 system-ui, sans-serif; padding: 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .more b { font-size: 18px; font-weight: 400; line-height: 1.1; } .more:hover { border-color: #4a5262; color: var(--text); }
+  .more input { display: none; }
   /* ---- overlay control panel (inside the viewer) ---- */
   .panel {
     position: absolute;
@@ -154,12 +215,16 @@
 
   .controls {
     display: grid;
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 62px auto;
     gap: 12px;
     align-items: stretch;
     max-width: 900px;
     margin: 0 auto;
   }
+  .controls.many { display: flex; align-items: flex-start; justify-content: center; max-width: 1560px; }
+  .controls.many .drop { display: none; }
+  .controls.many .more { height: 76px; } .controls.many > #createBtn { flex: none; height: 76px; }
+
   .drop {
     position: relative;
     background: rgba(255,255,255,.04);
@@ -191,7 +256,8 @@
     color: var(--dim); font-size: 18px;
     flex-shrink: 0;
   }
-  .drop .meta { min-width: 0; }
+  .drop .meta { flex: 1; min-width: 0; }
+  .drop .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drop .name {
     font-size: 12.5px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -210,6 +276,15 @@
   }
   button:hover { opacity: .85; }
   button:disabled { opacity: .35; cursor: default; }
+  /* always the same size, whatever it says. While uploading it fills up from left to right */
+  #createBtn { position: relative; width: 150px; padding-inline: 8px; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #createBtn.busy { opacity: 1; background: #262b34; color: #fff; }
+  #createBtn i { position: absolute; inset: 0; background: rgba(255,255,255,.24); transform: scaleX(0); transform-origin: 0 0; transition: transform .25s ease-out; }
+  #createBtn.busy i { transform: scaleX(var(--done, 0)); }
+  #createBtn.wait i { animation: wait 1s ease-in-out infinite alternate; }
+  @keyframes wait { from { opacity: 1; } to { opacity: .45; } }
+  #createBtn span { position: relative; }
+
   button.ghost {
     background: transparent;
     color: var(--text);
@@ -230,6 +305,7 @@
     animation: rise .25s ease;
   }
   .result.show { display: flex; flex-wrap: wrap; }
+  .controls.many + .result { max-width: 1040px; }
   @keyframes rise {
     from { opacity: 0; transform: translateY(6px); }
     to   { opacity: 1; transform: none; }
@@ -245,6 +321,9 @@
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
     font-size: 12.5px;
   }
+  /* the same width for both texts, so nothing moves under your mouse */
+  #deleteBtn { width: 136px; padding-inline: 6px; white-space: nowrap; }
+  #deleteBtn.sure { background: #d43c3c; border-color: #d43c3c; color: #fff; }
   .result .result-note {
     font-size: 11.5px;
     color: var(--dim);
@@ -349,7 +428,18 @@
   body.dragging .drop-hint { display: flex; }
 
   @media (max-width: 640px) {
-    .controls { grid-template-columns: 1fr; }
+    /* side by side on a phone too, so the picture keeps its room */
+    .panel { padding: 10px 12px; }
+    .controls { gap: 8px; }
+    .controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 48px; }
+    .controls > #createBtn { grid-column: 1 / -1; min-height: 0; width: auto; }
+    .more { flex-basis: 48px; min-height: 56px; }
+    .controls.many { flex-wrap: wrap; } .controls.many > #createBtn { flex: 1 0 100%; height: auto; }
+    .cards { gap: 8px; flex: 1; overflow-x: auto; padding-top: 8px; margin-top: -8px; scrollbar-width: none; } .card { flex: none; width: 124px; } .card .pic, .controls.many .more { height: 66px; } .card .side { height: 28px; line-height: 28px; padding: 0 11px; }
+    .bar button { padding: 4px 11px; }
+    .drop { min-height: 56px; padding: 6px; }
+    .drop .sub, .hint { display: none; } .drop { gap: 7px; }
+    .card .rename { padding: 5px 8px 6px; } .menu { width: 180px; }
     .shared-hint { white-space: normal; max-width: 85%; text-align: center; }
   }
 </style>
@@ -361,51 +451,64 @@
   <div class="stage" id="stage">
     <img id="imgBefore" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231b2129'/%3E%3Cstop offset='1' stop-color='%2310141a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23g)'/%3E%3Cg fill='none' stroke='%232b3442' stroke-width='4'%3E%3Crect x='650' y='330' width='300' height='240' rx='18'/%3E%3Ccircle cx='740' cy='410' r='26'/%3E%3Cpath d='M670 540 L790 440 L880 520 L930 470'/%3E%3C/g%3E%3C/svg%3E">
     <img id="imgAfter" class="top" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23241f1b'/%3E%3Cstop offset='1' stop-color='%23151210'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23g)'/%3E%3Cg fill='none' stroke='%233a3128' stroke-width='4'%3E%3Crect x='650' y='330' width='300' height='240' rx='18'/%3E%3Ccircle cx='740' cy='410' r='26'/%3E%3Cpath d='M670 540 L790 440 L880 520 L930 470'/%3E%3C/g%3E%3C/svg%3E">
+    <canvas id="heat" hidden></canvas>
   </div>
-  <div class="handle" id="handle"></div>
+  <div class="spot" id="spot" hidden></div>
+  <div class="handle" id="handle"><svg viewBox="0 0 36 36" fill="none" stroke="#14171c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 12.5 8 18l5.5 5.5M22.5 12.5 28 18l-5.5 5.5"/></svg></div>
   <div class="loader" id="loader"></div>
 
-  <span class="tag l">before</span>
-  <span class="tag r">after</span>
+  <button class="tag" id="tagBefore" disabled>before</button>
+  <button class="tag" id="tagAfter" disabled>after</button>
   <div class="zoom-badge" id="zoomBadge" title="Click to reset zoom">1&times;</div>
 
-  <button class="panel-toggle" id="panelToggle" aria-label="Show or hide controls">&#9662; controls</button>
+  <div class="bar" id="bar">
+    <button id="panelToggle" aria-label="Show or hide controls">&#9662; controls</button>
+    <button id="flipBtn" title="Hold to see the right picture, let go for the left one (space)">hold to flip</button>
+    <button id="diffBtn" aria-pressed="false" title="Show only what changed (D)">differences</button>
+    <button id="copyView" title="Copy a link that opens with these two pictures" hidden>copy link</button>
+  </div>
 
   <div class="shared-hint" id="sharedHint"></div>
   <div class="toast" id="toast"></div>
 
+  <div class="menu" id="menu" role="menu" hidden></div>
+
   <div class="panel" id="panel">
     <div class="controls">
       <label class="drop" id="dropBefore">
-        <input type="file" id="fileBefore" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp">
+        <input type="file" id="fileBefore" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" multiple>
         <span class="ph" id="phBefore">+</span>
         <img class="thumb" id="thumbBefore" alt="" hidden>
         <span class="meta">
-          <div class="name" id="nameBefore">Before image</div>
+          <div class="name" id="nameBefore">Before image</div><div class="rename" id="renameBefore" title="Click to rename" hidden><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 10.5l.6-2.6L8.4 1.6l2 2-6.3 6.3z"/></svg><input id="titleBefore" maxlength="40" spellcheck="false" aria-label="Name of the before image"></div>
           <div class="sub" id="subBefore">click or drop on the left side</div>
         </span>
       </label>
 
       <label class="drop" id="dropAfter">
-        <input type="file" id="fileAfter" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp">
+        <input type="file" id="fileAfter" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" multiple>
         <span class="ph" id="phAfter">+</span>
         <img class="thumb" id="thumbAfter" alt="" hidden>
         <span class="meta">
-          <div class="name" id="nameAfter">After image</div>
+          <div class="name" id="nameAfter">After image</div><div class="rename" id="renameAfter" title="Click to rename" hidden><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 10.5l.6-2.6L8.4 1.6l2 2-6.3 6.3z"/></svg><input id="titleAfter" maxlength="40" spellcheck="false" aria-label="Name of the after image"></div>
           <div class="sub" id="subAfter">click or drop on the right side</div>
         </span>
       </label>
 
-      <button id="createBtn" disabled>Create link</button>
+      <div class="cards" id="cards" hidden></div>
+      <label class="more" id="more" title="Add more pictures"><b>+</b>more<input type="file" id="fileMore" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" multiple></label>
+
+      <button id="createBtn" disabled><i></i><span id="createText">Create link</span></button>
     </div>
 
     <div class="result" id="result">
       <input type="text" id="linkInput" readonly aria-label="Shareable link">
       <button id="copyBtn">Copy</button>
-      <span class="result-note">expires in 7 days</span>
+      <button id="deleteBtn" class="ghost">Delete now</button>
+      <span class="result-note" id="resultNote">expires in 7 days</span>
     </div>
 
-    <p class="hint">drop or paste images anywhere &middot; drop on one side to replace it &middot; scroll or pinch to zoom &middot; drag image to pan &middot; double-click to reset</p>
+    <p class="hint" id="hint">drop or paste up to 8 images anywhere &middot; drop on one side to replace it &middot; scroll or pinch to zoom &middot; drag image to pan &middot; double-click to reset</p>
   </div>
 </div>
 
@@ -417,7 +520,9 @@
   var viewer = $("viewer"), stage = $("stage"), handle = $("handle");
   var imgBefore = $("imgBefore"), imgAfter = $("imgAfter");
   var zoomBadge = $("zoomBadge"), panel = $("panel");
-  var files = { before: null, after: null };
+  var MAX_PICS = 8;                 // same as in upload.php
+  var pics = [null, null];          // { file, url, name }. The first two are the before and after boxes
+  var L = 0, R = 1;                 // which ones are on the left and right side
   // a link looks like /2adb2f94... or, on servers that can't do that, like ?id=2adb2f94...
   var shareId = new URLSearchParams(location.search).get("id") || (location.pathname.match(/\/([a-f0-9]{32})$/) || [])[1];
 
@@ -469,56 +574,129 @@
     });
   }
 
-  /* ================= slider ================= */
-  var pos = 50; // percentage of the image
+  /* ================= layout =================
+     area: the part of the screen that is free, so without the panel
+     box:  where the picture is in there when it isn't zoomed */
+  var pos = 50;                       // the slider, in percent of the picture
+  var s = 1, tx = 0, ty = 0;          // zoom and how far it is moved
+  var area = { w: 1, h: 1 }, box = { x: 0, y: 0, w: 1, h: 1 }, maxZoom = 8;
+  var panelSpace = 0, panelGoal = 0, sliding = 0;
+  var whole = "";                   // "left" or "right": only that picture, without the slider
+  var diff = false;                 // show only what changed
+  var spot = null;                  // where the changes are, when they are small: parts of the picture, 0 to 1
 
-  function updateHandle() {
-    // map the image-space position to screen space (accounts for zoom + pan)
-    var r = viewer.getBoundingClientRect();
-    handle.style.left = (tx + s * (pos / 100) * r.width) + "px";
+  function fit(img) {
+    var w = img.naturalWidth || 1600, h = img.naturalHeight || 900;
+    var k = Math.min(area.w / w, area.h / h);
+    return { w: w * k, h: h * k, k: k };
+  }
+
+  function layout() {
+    area.w = viewer.clientWidth;
+    area.h = Math.max(80, viewer.clientHeight - panelSpace);
+    // two pictures of different shapes: the box fits around both
+    var b = fit(imgBefore), a = fit(imgAfter), old = box;
+    box = { w: Math.max(a.w, b.w), h: Math.max(a.h, b.h) };
+    box.x = (area.w - box.w) / 2;
+    box.y = (area.h - box.h) / 2;
+    // keep looking at the same spot when the size changes while zoomed in
+    if (s > 1) { tx *= box.w / old.w; ty *= box.h / old.h; }
+    // always enough zoom to see single pixels, also on huge pictures
+    maxZoom = Math.max(8, 16 / Math.min(a.k, b.k));
+    stage.style.left = box.x + "px"; stage.style.top = box.y + "px";
+    stage.style.width = box.w + "px"; stage.style.height = box.h + "px";
+    render();
+  }
+
+  function spaceNeeded() {
+    if (shareId) return 0;
+    return panel.classList.contains("hidden") ? 0 : panel.offsetHeight;
+  }
+
+  // the picture grows and shrinks together with the panel
+  function makeRoom(now) {
+    panelGoal = spaceNeeded();
+    cancelAnimationFrame(sliding);
+    var from = panelSpace, start = performance.now(), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (now || calm || Math.abs(from - panelGoal) < 1) { panelSpace = panelGoal; layout(); return; }
+    (function step(t) {
+      var k = Math.min(1, Math.max(0, (t - start) / 250));
+      panelSpace = from + (panelGoal - from) * (1 - Math.pow(1 - k, 3));
+      layout();
+      if (k < 1) sliding = requestAnimationFrame(step);
+    })(start);
+  }
+
+  // puts everything in place: picture, slider, names
+  function render() {
+    // no empty space beside a zoomed picture, and in the middle where it is smaller than the screen
+    var w = box.w * s, h = box.h * s;
+    tx = w <= area.w ? (area.w - w) / 2 - box.x : Math.min(-box.x, Math.max(area.w - w - box.x, tx));
+    ty = h <= area.h ? (area.h - h) / 2 - box.y : Math.min(-box.y, Math.max(area.h - h - box.y, ty));
+    stage.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")";
+
+    // the part of the picture you can see
+    var x = box.x + tx, y = box.y + ty;
+    var left = Math.max(0, x), right = Math.min(area.w, x + w), top = Math.max(0, y), bottom = Math.min(area.h, y + h);
+    // zoomed in, the slider stays on the screen so you can always grab it.
+    // pos doesn't change, so it goes back to its own place when you zoom out
+    var at = x + w * pos / 100;
+    if (s > 1) at = Math.max(left + 24, Math.min(right - 24, at));
+    var cut = (at - x) / w * 100;
+    // each picture ends at the slider, or you would see one through the other when they are see-through
+    if (whole) cut = whole === "left" ? 100 : 0;
+    imgAfter.style.clipPath = "inset(0 0 0 " + cut + "%)";
+    imgBefore.style.clipPath = "inset(0 " + (100 - cut) + "% 0 0)";
+    $("heat").hidden = !diff;
+    $("heat").classList.toggle("sharp", fit(imgBefore).k * s >= 3);
+    viewer.classList.toggle("diff", diff);
+    viewer.classList.toggle("whole", !!whole);
+    handle.style.left = at + "px"; handle.style.top = top + "px"; handle.style.height = (bottom - top) + "px";
+
+    var l = $("tagBefore"), r = $("tagAfter"), gap = 10, choice = sources().length > 2;
+    var room = area.w < 640 ? 46 : 0; // on a phone below the buttons
+    l.style.transform = "translate(" + (left + gap) + "px," + Math.max(room, top + gap) + "px)";
+    r.style.transform = "translate(" + (right - gap - r.offsetWidth) + "px," + Math.max(room, top + gap) + "px)";
+    l.classList.toggle("away", diff || (whole ? whole === "right" : !choice && at < left + gap + l.offsetWidth + 6));
+    r.classList.toggle("away", diff || (whole ? whole === "left" : !choice && at > right - gap - r.offsetWidth - 6));
+
+    $("spot").hidden = !(diff && spot);
+    if (diff && spot) {
+      // where the picture itself is, and never smaller than 36 pixels
+      var f = fit(imgBefore), fx = x + (box.w - f.w) / 2 * s, fy = y + (box.h - f.h) / 2 * s, fw = f.w * s, fh = f.h * s;
+      var sw = Math.max(36, (spot.r - spot.l) * fw + 12), sh = Math.max(36, (spot.b - spot.t) * fh + 12);
+      $("spot").style.width = sw + "px"; $("spot").style.height = sh + "px";
+      $("spot").style.transform = "translate(" + (fx + (spot.l + spot.r) / 2 * fw - sw / 2) + "px," + (fy + (spot.t + spot.b) / 2 * fh - sh / 2) + "px)";
+    }
+
+    imgBefore.classList.toggle("sharp", fit(imgBefore).k * s >= 3);
+    imgAfter.classList.toggle("sharp", fit(imgAfter).k * s >= 3);
+    viewer.classList.toggle("zoomed", s > 1);
+    zoomBadge.style.top = (area.h - 40) + "px";
+    zoomBadge.textContent = (s < 10 ? Math.round(s * 10) / 10 : Math.round(s)) + "\u00d7";
+    zoomBadge.classList.toggle("show", s > 1.001);
   }
 
   function setPos(pct) {
     pos = Math.max(0, Math.min(100, pct));
-    imgAfter.style.clipPath = "inset(0 0 0 " + pos + "%)";
-    updateHandle();
+    render();
   }
+
+  imgBefore.addEventListener("load", layout);
+  imgAfter.addEventListener("load", layout);
 
   /* ================= zoom & pan ================= */
-  var MIN_Z = 1, MAX_Z = 8;
-  var s = 1, tx = 0, ty = 0;
-
-  function clampPan() {
-    if (s <= 1) { tx = 0; ty = 0; return; }
-    var r = viewer.getBoundingClientRect();
-    tx = Math.min(0, Math.max(r.width * (1 - s), tx));
-    ty = Math.min(0, Math.max(r.height * (1 - s), ty));
-  }
-
-  function applyTransform() {
-    stage.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")";
-    updateHandle();
-    viewer.classList.toggle("zoomed", s > 1);
-    if (s > 1.001) {
-      zoomBadge.textContent = (Math.round(s * 100) / 100) + "\u00d7";
-      zoomBadge.classList.add("show");
-    } else {
-      zoomBadge.classList.remove("show");
-    }
-  }
-
-  function resetZoom() { s = 1; tx = 0; ty = 0; applyTransform(); }
+  function resetZoom() { s = 1; tx = 0; ty = 0; render(); }
 
   function zoomAt(clientX, clientY, factor) {
     var r = viewer.getBoundingClientRect();
-    var px = clientX - r.left, py = clientY - r.top;
-    var ns = Math.min(MAX_Z, Math.max(MIN_Z, s * factor));
+    var px = clientX - r.left - box.x, py = clientY - r.top - box.y;
+    var ns = Math.min(maxZoom, Math.max(1, s * factor));
     // keep the point under the cursor fixed while zooming
     tx = px - (px - tx) * (ns / s);
     ty = py - (py - ty) * (ns / s);
     s = ns;
-    clampPan();
-    applyTransform();
+    render();
   }
 
   viewer.addEventListener("wheel", function (e) {
@@ -527,7 +705,7 @@
   }, { passive: false });
 
   viewer.addEventListener("dblclick", function (e) {
-    if (e.target.closest(".panel, .zoom-badge, .panel-toggle")) return;
+    if (e.target.closest(".panel, .menu, .tag, .bar, .zoom-badge")) return;
     resetZoom();
   });
   zoomBadge.addEventListener("click", resetZoom);
@@ -535,8 +713,7 @@
   // screen x -> percentage of the image (accounts for zoom + pan)
   function eventToPct(clientX) {
     var r = viewer.getBoundingClientRect();
-    var worldX = (clientX - r.left - tx) / s;
-    return (worldX / r.width) * 100;
+    return (clientX - r.left - box.x - tx) / (box.w * s) * 100;
   }
 
   /* ---- pointer: slider vs pan ---- */
@@ -552,17 +729,19 @@
 
   viewer.addEventListener("pointerdown", function (e) {
     // let UI elements inside the viewer handle their own clicks
-    if (e.target.closest(".panel, .zoom-badge, .panel-toggle")) return;
+    if (e.target.closest(".panel, .menu, .tag, .bar, .zoom-badge")) return;
 
     fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
     var two = twoFingers();
     if (two) { mode = "pinch"; lastX = two.x; lastY = two.y; spread = two.far; viewer.setPointerCapture(e.pointerId); e.preventDefault(); return; }
 
+    if (whole && s <= 1) { whole = ""; render(); } // touching the picture brings the slider back
     if (e.target.closest(".handle")) mode = "slider";
     else if (s > 1) mode = "pan";
+    else if (diff) return;
     else mode = "slider";
 
-    if (mode === "pan") viewer.classList.add("panning");
+    viewer.classList.add(mode === "pan" ? "panning" : "sliding");
     lastX = e.clientX; lastY = e.clientY;
     viewer.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -584,28 +763,122 @@
       tx += e.clientX - lastX;
       ty += e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
-      clampPan();
-      applyTransform();
+      render();
     }
   });
 
   function endPointer(e) {
     delete fingers[e.pointerId];
     mode = null; // after a pinch the finger that stays does nothing, so the picture doesn't jump
-    viewer.classList.remove("panning");
+    viewer.classList.remove("panning", "sliding");
   }
   viewer.addEventListener("pointerup", endPointer);
   viewer.addEventListener("pointercancel", endPointer);
 
-  viewer.addEventListener("keydown", function (e) {
-    if (e.key === "ArrowLeft") { setPos(pos - 2); e.preventDefault(); }
-    if (e.key === "ArrowRight") { setPos(pos + 2); e.preventDefault(); }
+  /* ================= flip & differences ================= */
+  // hold: only the right picture. Let go: only the left one. Touch the picture to get the slider back
+  function flip(down) {
+    if (diff) setDiff(false);
+    whole = down ? "right" : "left";
+    $("flipBtn").setAttribute("aria-pressed", down);
+    render();
+  }
+
+  function setDiff(on) {
+    whole = "";
+    $("diffBtn").setAttribute("aria-pressed", on);
+    if (on) { findChanges(); return; }
+    diff = false; spot = null;
+    render();
+  }
+
+  // Compares every pixel and paints the heat map: grey and dark where nothing changed, glowing where it did
+  var latest = 0;
+  function findChanges() {
+    var mine = ++latest, stop = function (msg) { setDiff(false); toast(msg, "err"); };
+    Promise.all([imgBefore.decode(), imgAfter.decode()]).then(function () {
+      if (mine !== latest || $("diffBtn").getAttribute("aria-pressed") !== "true") return;
+      var w = imgBefore.naturalWidth, h = imgBefore.naturalHeight;
+      if (Math.abs(w / h / (imgAfter.naturalWidth / imgAfter.naturalHeight) - 1) > .01) return stop("These two have different shapes, so they can't be compared pixel by pixel.");
+      // huge pictures are compared a bit smaller, that's quick enough to feel instant
+      var small = Math.min(1, Math.sqrt(12e6 / (w * h)));
+      w = Math.max(1, Math.round(w * small)); h = Math.max(1, Math.round(h * small));
+      var read = function (img) {
+        var c = document.createElement("canvas"); c.width = w; c.height = h;
+        var ink = c.getContext("2d", { willReadFrequently: true }); ink.drawImage(img, 0, 0, w, h);
+        return ink.getImageData(0, 0, w, h);
+      };
+      var one = read(imgBefore), A = one.data, B = read(imgAfter).data, size = w * h;
+      var much = new Uint8Array(size), often = new Uint32Array(256), any = 0, i, k;
+      for (i = 0, k = 0; i < size; i++, k += 4) {
+        var d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2]), Math.abs(A[k + 3] - B[k + 3]));
+        much[i] = d; often[d]++;
+        if (d) any++;
+      }
+      // 5 of 255 and less is nothing you can see, mostly noise from JPG. The biggest changes glow the most
+      var SEEN = 5, seen = 0, top = 255, rest = 0;
+      for (i = SEEN + 1; i < 256; i++) seen += often[i];
+      while (top > 32 && (rest += often[top]) < seen * .01) top--;
+      // when the whole picture changed, like another colour, only what changed more than the rest glows
+      var all = seen > size * .6, low = 0, under = 0;
+      if (all) { while (low < 255 && (under += often[low]) < size * .35) low++; top = Math.max(top, low + 24); }
+      var l = w, t = h, r = 0, b = 0;
+      for (var y = 0, i2 = 0; y < h; y++) for (var x = 0; x < w; x++, i2++) {
+        k = i2 * 4;
+        var grey = (A[k] * .3 + A[k + 1] * .59 + A[k + 2] * .11) * .24 * A[k + 3] / 255, v = much[i2] > SEEN && much[i2] > low ? Math.min(1, (much[i2] - low) / (top - low)) : 0;
+        // dark, then orange, then almost white: gets brighter all the way, so it doesn't depend on seeing colours
+        var o = Math.min(1, v * 1.7), q = Math.max(0, v * 2 - 1);
+        A[k] = grey + (232 + 23 * q - grey) * o; A[k + 1] = grey + (96 + 142 * q - grey) * o; A[k + 2] = grey + (24 + 170 * q - grey) * o; A[k + 3] = 255;
+        if (v) { if (x < l) l = x; if (x >= r) r = x + 1; if (y < t) t = y; b = y + 1; }
+      }
+      $("heat").width = w; $("heat").height = h; $("heat").getContext("2d").putImageData(one, 0, 0);
+      spot = seen && (r - l) * (b - t) < size / 5 ? { l: l / w, t: t / h, r: r / w, b: b / h } : null;
+      diff = true;
+      render();
+      var part = seen / size * 100;
+      toast(!any ? "Exactly the same, down to the last pixel"
+        : !seen ? "Nothing you can see. " + any + (any === 1 ? " pixel is" : " pixels are") + " a tiny bit different"
+        : all ? "Everything changed here. What glows changed the most"
+        : (part < .01 ? seen + (seen === 1 ? " pixel" : " pixels") : part.toFixed(part < 1 ? 2 : 0) + "% of the picture") + " changed", "ok");
+    }).catch(function () { stop("Can't compare these. The sample pictures only work online, your own work everywhere."); });
+  }
+
+  function toggleDiff() { setDiff($("diffBtn").getAttribute("aria-pressed") !== "true"); }
+  $("diffBtn").addEventListener("click", toggleDiff);
+  $("flipBtn").addEventListener("pointerdown", function (e) { this.setPointerCapture(e.pointerId); flip(true); });
+  $("flipBtn").addEventListener("pointerup", function () { flip(false); });
+  $("flipBtn").addEventListener("pointercancel", function () { flip(false); });
+  $("flipBtn").addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input:not([readonly])")) return;
+    if (e.key === " " && e.target.closest("button")) return; // space presses the button you are on
+    if (e.key === "ArrowLeft") { whole = ""; setPos(pos - 2); }
+    else if (e.key === "ArrowRight") { whole = ""; setPos(pos + 2); }
+    else if (e.key === " ") { if (!e.repeat) flip(true); }
+    else if (e.key === "d" || e.key === "D") { if (!e.repeat) toggleDiff(); }
+    else if (e.key === "Escape") { if (openSide) closeMenu(); else { whole = ""; setDiff(false); } }
+    // 1 to 8: that picture on the right, with shift on the left
+    // up and down: the next picture on the right, with shift on the left
+    else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && sources().length > 2) {
+      var n = sources().length, other = e.shiftKey ? R : L, i = e.shiftKey ? L : R;
+      do i = (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n; while (i === other);
+      pick(e.shiftKey ? "l" : "r", i);
+    }
+    else if (/^Digit[1-9]$/.test(e.code) && sources().length > 2) { pick(e.shiftKey ? "l" : "r", +e.code[5] - 1); }
+    else return;
+    e.preventDefault();
+  });
+  // a button you clicked with the mouse doesn't keep the keyboard for itself
+  document.addEventListener("click", function (e) {
+    var b = e.detail > 0 && e.target.closest("button");
+    if (b) b.blur();
+  });
+  window.addEventListener("keyup", function (e) {
+    if (e.key === " " && whole === "right") { flip(false); e.preventDefault(); }
   });
 
-  window.addEventListener("resize", function () {
-    clampPan();
-    applyTransform();
-  });
+  window.addEventListener("resize", function () { makeRoom(true); });
 
   /* ================= toasts ================= */
   var toastTimer = null;
@@ -614,7 +887,7 @@
     el.textContent = msg;
     el.className = "toast show " + (kind || "err");
     clearTimeout(toastTimer);
-    if (kind !== "sticky") toastTimer = setTimeout(function () { el.className = "toast"; }, 4000);
+    toastTimer = setTimeout(function () { el.className = "toast"; }, 4000);
   }
   function showError(msg) { toast(msg, "err"); }
   function hideError() { $("toast").className = "toast"; }
@@ -623,41 +896,232 @@
   var IMG_RE = /^image\/(png|jpeg|gif|webp|avif|bmp)$/;
   var MAX_SIZE = 10 * 1024 * 1024; // same as in upload.php
 
-  function selectFile(side, file) {
-    if (!IMG_RE.test(file.type)) {
-      showError("Only PNG, JPG, GIF, WebP, AVIF or BMP images are allowed.");
-      return;
-    }
-    if (file.size > MAX_SIZE) {
-      showError(file.name + " is " + (file.size / 1048576).toFixed(1) + " MB. The limit is 10 MB per image.");
-      return;
-    }
-    files[side] = file;
-
-    var img = side === "before" ? imgBefore : imgAfter;
-    var url = URL.createObjectURL(file);
-    if (img.src && img.src.indexOf("blob:") === 0) URL.revokeObjectURL(img.src);
-    img.src = url;
-
-    var capSide = cap(side);
-    $("thumb" + capSide).src = url;
-    $("thumb" + capSide).hidden = false;
-    $("ph" + capSide).hidden = true;
-    $("name" + capSide).textContent = file.name;
-    subText(side);
-
-    hideError();
-    $("result").classList.remove("show"); // the old link is for the old pair
-    $("createBtn").disabled = !(files.before && files.after);
-    $("createBtn").textContent = "Create link";
-  }
-
-  function subText(side) {
-    $(side === "before" ? "subBefore" : "subAfter").textContent =
-      files[side] ? "drop a new image here to replace" : (side === "before" ? "click or drop on the left side" : "click or drop on the right side");
-  }
-
+  function count() { return pics.filter(Boolean).length; }
+  function many() { return pics.length > 2; }
   function cap(x) { return x[0].toUpperCase() + x.slice(1); }
+
+  function allowed(file) {
+    if (!IMG_RE.test(file.type)) { showError("Only PNG, JPG, GIF, WebP, AVIF or BMP images are allowed."); return false; }
+    if (file.size > MAX_SIZE) { showError(file.name + " is " + (file.size / 1048576).toFixed(1) + " MB. The limit is 10 MB per image."); return false; }
+    return true;
+  }
+
+  function setPic(i, file) {
+    if (!allowed(file)) return false;
+    if (pics[i]) URL.revokeObjectURL(pics[i].url);
+    pics[i] = { file: file, url: URL.createObjectURL(file), name: "", auto: true };
+    hideError();
+    return true;
+  }
+
+  // 1, 2, 10 instead of 1, 10, 2, or whatever order Windows hands them over in
+  function byName(list) {
+    return list.sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
+  }
+
+  // Names for pictures you didn't name yourself: the file name without the part that all of them share.
+  // photo-holiday-red.png and photo-holiday-blue.png become red and blue
+  function giveNames() {
+    var raw = pics.map(function (p) { return p ? p.file.name.replace(/\.[^.]*$/, "") : ""; });
+    var cut = 0, end = 0, first = raw[0] || "", shortest = Math.min.apply(null, raw.map(function (n) { return n.length; }));
+    if (raw.length > 1) {
+      while (cut < shortest && raw.every(function (n) { return n[cut] === first[cut]; })) cut++;
+      while (end < shortest - cut && raw.every(function (n) { return n[n.length - 1 - end] === first[first.length - 1 - end]; })) end++;
+      // only whole words, and only when it saves something
+      while (cut && !/[\s_.()\[\]-]/.test(first[cut - 1])) cut--;
+      while (end && !/[\s_.()\[\]-]/.test(first[first.length - end])) end--;
+      if (cut < 6) cut = 0;
+      if (end < 6) end = 0;
+    }
+    // long names: also drop the words that every picture has, wherever they are
+    var words = raw.map(function (n) { return n.toLowerCase().split(/[\s_.()\[\]-]+/); });
+    var common = function (w) { return words.every(function (list) { return list.indexOf(w.toLowerCase()) >= 0; }); };
+    pics.forEach(function (p, i) {
+      if (!p || !p.auto) return;
+      if (!many()) { p.name = i ? "after" : "before"; return; }
+      var name = raw[i].slice(cut, raw[i].length - end)
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")      // codes nobody can read
+        .replace(/^[\s_.()\[\]-]+|[\s_.()\[\]-]+$/g, "");
+      if (name.length > 16) {
+        var left = name.split(/[\s_.()\[\]-]+/).filter(function (w) { return w && !common(w); });
+        while (left.length > 1 && left.join(" ").length > 16) left.shift();     // the end is usually the part that differs
+        name = left.join(" ").slice(0, 28);
+      }
+      p.name = name || "Picture " + (i + 1);
+    });
+    // two with the same name would be no help
+    var names = pics.map(function (p) { return p && p.name; });
+    pics.forEach(function (p, i) { if (p && p.auto && many() && names.indexOf(p.name) !== names.lastIndexOf(p.name)) p.name = "Picture " + (i + 1); });
+  }
+
+  function addPics(list) {
+    for (var k = 0; k < list.length; k++) {
+      var i = pics.indexOf(null);           // empty boxes first
+      if (i < 0) i = pics.length;
+      if (i >= MAX_PICS) { showError(MAX_PICS + " images is the most that fits in one link."); break; }
+      setPic(i, list[k]);
+    }
+    refresh();
+  }
+
+  function removePic(i) {
+    URL.revokeObjectURL(pics[i].url);
+    pics.splice(i, 1);
+    // keep both sides on what they showed, or on the nearest one
+    if (L > i || L >= pics.length) L--;
+    if (R > i || R >= pics.length) R--;
+    if (L === R) { if (R + 1 < pics.length) R++; else L = R - 1; }
+    refresh();
+  }
+
+  // where the pictures come from: your own files, or the ones behind a link
+  var shared = null;
+  function sources() { return shared || (many() ? pics : []); }
+
+  // puts a picture on one side. If it is already on the other side, they swap
+  function pick(side, i) {
+    if (!sources()[i]) return;
+    if (side === "l") { if (i === R) R = L; L = i; } else { if (i === L) L = R; R = i; }
+    show();
+  }
+
+  // The two pictures you look at are part of the link: ...#4-1 opens with picture 4 on the left and 1 on the right.
+  // Without it a link opens with the first two
+  function pairInLink() { return L === 0 && R === 1 ? "" : "#" + (L + 1) + "-" + (R + 1); }
+  function readPair(most) {
+    var m = location.hash.match(/^#([1-9])[-_]([1-9])$/), ok = m && m[1] !== m[2] && m[1] <= most && m[2] <= most;
+    L = ok ? m[1] - 1 : 0; R = ok ? m[2] - 1 : 1;
+  }
+
+  function show() {
+    var list = shared || pics;
+    if (shared) { try { history.replaceState(null, "", location.pathname + location.search + pairInLink()); } catch (e) { /* only the address */ } }
+    else if (made) $("linkInput").value = made.link + pairInLink();
+    [[imgBefore, L], [imgAfter, R]].forEach(function (x) {
+      var p = list[x[1]];
+      if (p && x[0].getAttribute("src") !== p.url) { x[0].src = p.url; x[0].style.visibility = "visible"; }
+    });
+    var choice = list.length > 2;
+    [["tagBefore", L, "before"], ["tagAfter", R, "after"]].forEach(function (x) {
+      $(x[0]).textContent = (list[x[1]] && list[x[1]].name) || x[2];
+      $(x[0]).disabled = !choice;
+      $(x[0]).title = choice ? "Pick another picture for this side" : "";
+    });
+    var cards = document.querySelectorAll(".card");
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle("on", i === L || i === R);
+      cards[i].querySelector(".side.l").setAttribute("aria-pressed", i === L);
+      cards[i].querySelector(".side.r").setAttribute("aria-pressed", i === R);
+    }
+    if (!choice) closeMenu(); else if (openSide) drawMenu();
+    if ($("diffBtn").getAttribute("aria-pressed") === "true") findChanges();
+    render();
+  }
+
+  /* ---- the list under a name in the corner ---- */
+  var openSide = "";
+  function drawMenu() {
+    var menu = $("menu"), tag = $(openSide === "l" ? "tagBefore" : "tagAfter"), at = openSide === "l" ? L : R, list = sources();
+    // only build it again when the pictures or names are new, so it doesn't flicker
+    var key = list.map(function (p) { return p.url + p.name; }).join("|");
+    if (menu.dataset.key !== key) {
+      menu.dataset.key = key; menu.textContent = "";
+      list.forEach(function (p, i) {
+        var b = document.createElement("button"), img = document.createElement("img"), name = document.createElement("span");
+        b.type = "button"; b.setAttribute("role", "menuitemradio"); img.src = p.url; img.alt = ""; name.textContent = p.name || "Picture " + (i + 1);
+        b.append(img, name);
+        b.addEventListener("click", function () { pick(openSide, i); if (area.w < 640) closeMenu(); });
+        menu.append(b);
+      });
+    }
+    for (var i = 0; i < menu.children.length; i++) menu.children[i].setAttribute("aria-checked", i === at);
+    menu.hidden = false;
+    $("tagBefore").setAttribute("aria-expanded", openSide === "l"); $("tagAfter").setAttribute("aria-expanded", openSide === "r");
+    var t = tag.getBoundingClientRect(), v = viewer.getBoundingClientRect();
+    var x = openSide === "l" ? t.left - v.left : t.right - v.left - menu.offsetWidth;
+    menu.style.transform = "translate(" + Math.max(6, Math.min(area.w - menu.offsetWidth - 6, x)) + "px," + (t.bottom - v.top + 6) + "px)";
+  }
+  function closeMenu() {
+    openSide = ""; $("menu").hidden = true;
+    $("tagBefore").removeAttribute("aria-expanded"); $("tagAfter").removeAttribute("aria-expanded");
+  }
+  [["tagBefore", "l"], ["tagAfter", "r"]].forEach(function (x) {
+    $(x[0]).addEventListener("click", function () { if (openSide === x[1]) closeMenu(); else { openSide = x[1]; show(); } });
+  });
+  window.addEventListener("pointerdown", function (e) { if (openSide && !e.target.closest(".menu, .tag")) closeMenu(); }, true);
+
+  function named(input, p) {
+    input.addEventListener("input", function () { var q = p(); q.name = input.value.trim(); q.auto = false; show(); linkIsOld(); });
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === "Escape") input.blur(); });
+    input.addEventListener("focus", function () { input.select(); });
+    // left empty: back to the name it had
+    input.addEventListener("blur", function () { var q = p(); if (q && !q.name) { q.auto = true; giveNames(); show(); } if (q) input.value = q.name; });
+  }
+  named($("titleBefore"), function () { return pics[0]; });
+  named($("titleAfter"), function () { return pics[1]; });
+
+  // the row in the panel: rename, remove, or put one on the left or right
+  function drawCards() {
+    var where = $("cards");
+    where.textContent = "";
+    if (!many()) return;
+    pics.forEach(function (p, i) {
+      var card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = '<div class="pic"><img alt=""><button type="button" class="side l">left</button><button type="button" class="side r">right</button></div><button type="button" class="x">\u00d7</button>';
+      card.querySelector("img").src = p.url;
+      ["l", "r"].forEach(function (side) { card.querySelector(".side." + side).addEventListener("click", function () { pick(side, i); }); });
+      card.querySelector(".x").setAttribute("aria-label", "Remove picture " + (i + 1));
+      card.querySelector(".x").addEventListener("click", function () { removePic(i); });
+      var field = $("renameBefore").cloneNode(true), input = field.querySelector("input");
+      field.hidden = false; field.removeAttribute("id"); input.removeAttribute("id");
+      input.value = p.name; input.setAttribute("aria-label", "Name of picture " + (i + 1));
+      field.title = p.file.name;
+      field.addEventListener("click", function () { input.focus(); });
+      named(input, function () { return p; });
+      card.append(field);
+      where.append(card);
+    });
+  }
+
+  // the text on the button, and how full it is (0 to 1) while uploading
+  function createSays(text, part) {
+    var btn = $("createBtn");
+    $("createText").textContent = text;
+    btn.classList.toggle("busy", part !== undefined);
+    btn.classList.toggle("wait", part === 1);
+    btn.style.setProperty("--done", part || 0);
+  }
+
+  function linkIsOld() {
+    $("result").classList.remove("show"); // the old link is for the old pictures
+    $("createBtn").disabled = count() < 2 || count() < pics.length;
+    createSays("Create link");
+  }
+
+  // shows the state of pics in the panel: two boxes, or a row when there are more
+  function refresh() {
+    if (!many()) { L = 0; R = 1; }
+    giveNames();
+    ["before", "after"].forEach(function (side, i) {
+      var S = cap(side), p = pics[i];
+      $("thumb" + S).hidden = !p; $("ph" + S).hidden = !!p;
+      if (p) $("thumb" + S).src = p.url;
+      $("name" + S).textContent = S + " image";
+      $("name" + S).hidden = !!p; $("rename" + S).hidden = !p;
+      if (p) $("title" + S).value = p.name;
+      $("sub" + S).textContent = p ? p.file.name : "click or drop on the " + (i ? "right" : "left") + " side";
+    });
+    document.querySelector(".controls").classList.toggle("many", many());
+    $("cards").hidden = !many();
+    drawCards();
+    $("more").hidden = pics.length >= MAX_PICS;
+    $("hint").textContent = many()
+      ? "left and right choose what you compare \u00b7 click a name to change it before you make the link"
+      : "drop or paste up to " + MAX_PICS + " images anywhere \u00b7 drop on one side to replace it \u00b7 scroll or pinch to zoom \u00b7 drag image to pan \u00b7 double-click to reset";
+    linkIsOld();
+    show();
+  }
 
   // which half of the screen is the pointer over?
   function sideFromPoint(x) {
@@ -667,41 +1131,30 @@
 
   function handleFiles(fileList, side) {
     var imgs = Array.prototype.filter.call(fileList, function (f) { return IMG_RE.test(f.type); });
-    if (!imgs.length) {
-      showError("Only PNG, JPG, GIF, WebP, AVIF or BMP images are allowed.");
-      return;
-    }
+    if (!imgs.length) { showError("Only PNG, JPG, GIF, WebP, AVIF or BMP images are allowed."); return; }
 
-    // two images always fill both sides
-    if (imgs.length >= 2) {
-      selectFile("before", imgs[0]);
-      selectFile("after", imgs[1]);
+    if (imgs.length > 1) {
+      byName(imgs);
+      // several at once: a new set, or some more when there already is a row
+      if (!many()) { pics.forEach(function (p) { if (p) URL.revokeObjectURL(p.url); }); pics = [null, null]; }
+      addPics(imgs);
       return;
     }
-    // both slots full: one image replaces its side
-    if (files.before && files.after) {
-      selectFile(side || "before", imgs[0]);
-      return;
-    }
-
-    // single image: honor the side it was dropped on (replace or first load)
-    if (imgs.length === 1 && side && (files[side] || !files.before && !files.after)) {
-      selectFile(side, imgs[0]);
-      return;
-    }
-
-    // fill empty slots in order: first file -> before, second -> after
-    var i = 0;
-    if (!files.before && imgs[i]) { selectFile("before", imgs[i]); i++; }
-    if (!files.after && imgs[i]) { selectFile("after", imgs[i]); i++; }
+    // one: replaces what is on that side. The second one fills the empty box, wherever it lands
+    var i = side === "after" ? R : L;
+    if (!many() && pics[i] && !pics[1 - i] && side !== "replace") i = 1 - i;
+    setPic(i, imgs[0]);
+    refresh();
   }
 
-  $("fileBefore").addEventListener("change", function () {
-    if (this.files[0]) selectFile("before", this.files[0]);
-  });
-  $("fileAfter").addEventListener("change", function () {
-    if (this.files[0]) selectFile("after", this.files[0]);
-  });
+  $("fileBefore").addEventListener("change", function () { fromBox(this, 0); });
+  $("fileAfter").addEventListener("change", function () { fromBox(this, 1); });
+  $("fileMore").addEventListener("change", function () { addPics(byName(Array.prototype.slice.call(this.files))); this.value = ""; });
+  function fromBox(input, i) {
+    if (input.files.length > 1) handleFiles(input.files);
+    else if (input.files[0]) { setPic(i, input.files[0]); refresh(); }
+    input.value = "";
+  }
 
   /* ---- global drag & drop: works anywhere, side-aware ---- */
   var dragDepth = 0;
@@ -722,7 +1175,7 @@
     e.preventDefault();
     dragDepth++;
     document.body.classList.add("dragging");
-    var both = !!(files.before && files.after);
+    var both = count() > 1;
     $("dropHintText").textContent = both ? "Drop on a side to replace it" : "Drop images to compare";
   });
 
@@ -752,35 +1205,41 @@
     // dropping directly on a zone targets that side explicitly
     var zone = e.target.closest ? e.target.closest(".drop") : null;
     var side = zone ? (zone.id === "dropBefore" ? "before" : "after") : sideFromPoint(e.clientX);
-    handleFiles(e.dataTransfer.files, side);
+    if (e.target.closest && e.target.closest(".cards, .more")) addPics(Array.prototype.slice.call(e.dataTransfer.files));
+    else if (zone && e.dataTransfer.files.length === 1) { setPic(side === "before" ? 0 : 1, e.dataTransfer.files[0]); refresh(); }
+    else handleFiles(e.dataTransfer.files, side);
   });
 
   /* ---- paste a screenshot: first one goes to before, the next to after ---- */
   window.addEventListener("paste", function (e) {
     if (shareId || !e.clipboardData || !e.clipboardData.files.length) return;
     e.preventDefault();
-    handleFiles(e.clipboardData.files, files.before ? "after" : "before");
+    if (many()) addPics(Array.prototype.slice.call(e.clipboardData.files));
+    else handleFiles(e.clipboardData.files, pics[0] ? "after" : "before");
   });
 
   /* ================= panel toggle ================= */
   $("panelToggle").addEventListener("click", function () {
     var hidden = panel.classList.toggle("hidden");
     this.innerHTML = hidden ? "&#9652; controls" : "&#9662; controls";
+    makeRoom();
   });
 
   /* ================= upload / share link ================= */
   $("createBtn").addEventListener("click", function () {
-    if (!files.before || !files.after) return;
+    if (count() < 2) return;
 
     var btn = $("createBtn");
     btn.disabled = true;
-    btn.textContent = "Uploading\u2026";
+    createSays("Uploading 0%", 0);
     hideError();
 
     var fd = new FormData();
-    fd.append("before", files.before);
-    fd.append("after", files.after);
-    var sent = [files.before, files.after];
+    pics.forEach(function (p, i) {
+      fd.append("pictures[]", p.file);
+      fd.append("names[]", p.name);
+    });
+    var state = function () { return pics.map(function (p) { return p ? p.url + p.name : ""; }).join("|"); }, sent = state();
 
     // do short links work here? They need the .htaccess file. Asked now, so the answer is ready after the upload
     var folder = new URL(".", location.href).href;
@@ -792,7 +1251,9 @@
     var xhr = new XMLHttpRequest();
     xhr.open("POST", "upload.php");
     xhr.upload.onprogress = function (e) {
-      if (e.lengthComputable) btn.textContent = e.loaded < e.total ? "Uploading " + Math.floor(e.loaded / e.total * 100) + "%" : "Almost done\u2026";
+      if (!e.lengthComputable) return;
+      var part = e.loaded / e.total;
+      if (part < 1) createSays("Uploading " + Math.floor(part * 100) + "%", part); else createSays("Almost done\u2026", 1);
     };
     xhr.onload = function () {
       var d = null;
@@ -800,7 +1261,9 @@
       if (/\.github\.io$/.test(location.hostname)) return done("This is only the demo, it can't make links. Put it on your own server for that.");
       if (!d || !d.ok) return done((d && d.error) || "The server gave a strange answer (" + xhr.status + "). Try again.");
       shortLinks.then(function (yes) {
-        $("linkInput").value = folder + (yes ? "" : "index.html?id=") + d.id;
+        made = { id: d.id, key: d.key, link: folder + (yes ? "" : "index.html?id=") + d.id };
+        $("linkInput").value = made.link + pairInLink();
+        $("resultNote").textContent = many() ? "opens with the left and right you pick \u00b7 expires in 7 days" : "expires in 7 days";
         $("result").classList.add("show");
         done();
         copyLink(function (ok) {
@@ -812,13 +1275,39 @@
     xhr.send(fd);
 
     function done(error) {
-      var same = sent[0] === files.before && sent[1] === files.after;
+      var same = sent === state();
       // the same pair doesn't need a second link
       btn.disabled = !error && same;
-      btn.textContent = !error && same ? "Link created" : "Create link";
+      createSays(!error && same ? "Link created" : "Create link");
       if (!same) $("result").classList.remove("show");
       if (error) showError(error);
     }
+  });
+
+  /* ---- changed your mind? ---- */
+  var made = null;
+  var askedAt = 0, askTimer;
+  function askDelete(on) {
+    clearTimeout(askTimer);
+    askedAt = on ? Date.now() : 0;
+    $("deleteBtn").classList.toggle("sure", on);
+    $("deleteBtn").textContent = on ? "Yes, delete it" : "Delete now";
+    if (on) { toast("Are you sure? The link stops working for everyone", "err"); askTimer = setTimeout(askDelete, 5000, false); }
+  }
+  window.addEventListener("pointerdown", function (e) { if (askedAt && e.target !== $("deleteBtn")) askDelete(false); }, true);
+  $("deleteBtn").addEventListener("click", function () {
+    if (!made) return;
+    if (!askedAt) return askDelete(true);
+    if (Date.now() - askedAt < 500) return;     // an accidental double click is not a yes
+    askDelete(false);
+    var fd = new FormData(), btn = this;
+    fd.append("delete", made.id); fd.append("key", made.key);
+    btn.disabled = true;
+    fetch("upload.php", { method: "POST", body: fd }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) throw new Error(d.error);
+      made = null; linkIsOld(); toast("Deleted. The link doesn't work anymore", "ok");
+    }).catch(function (e) { showError(e.message || "No connection to the server. Try again."); })
+      .then(function () { btn.disabled = false; });
   });
 
   function copyLink(cb) {
@@ -843,6 +1332,13 @@
     });
   });
 
+  // on a shared page: the address already has the two pictures in it
+  $("copyView").addEventListener("click", function () {
+    var no = function () { toast("Copy the address at the top instead, it's the same link", "err"); };
+    if (!navigator.clipboard) return no();
+    navigator.clipboard.writeText(location.href).then(function () { toast("Copied. It opens with " + shared[L].name + " and " + shared[R].name, "ok"); }, no);
+  });
+
   /* ================= shared view (?id=...) ================= */
 
   // first visit: show the bundled sample images (preloaded, swapped in
@@ -863,9 +1359,10 @@
     // the placeholder icon is skipped on shared pages (clean black + spinner)
     imgBefore.removeAttribute("src");
     imgAfter.removeAttribute("src");
+    readPair(MAX_PICS);
     showPair(
-      "upload.php?id=" + encodeURIComponent(shareId) + "&img=before",
-      "upload.php?id=" + encodeURIComponent(shareId) + "&img=after"
+      "upload.php?id=" + encodeURIComponent(shareId) + "&img=" + (L + 1),
+      "upload.php?id=" + encodeURIComponent(shareId) + "&img=" + (R + 1)
     );
 
     // metadata runs in parallel: expiry info + error reporting only
@@ -873,6 +1370,17 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d.ok) throw new Error(d.error || "Not found");
+
+        // older links can have the same name for all of them. Then numbers say more
+        var twice = d.names.some(function (n, i) { return d.names.indexOf(n) !== i; });
+        var list = d.names.map(function (name, i) { return { url: "upload.php?id=" + encodeURIComponent(shareId) + "&img=" + (i + 1), name: twice || !name ? "Picture " + (i + 1) : name }; });
+        shared = list;
+        readPair(list.length);
+        show();
+        $("copyView").hidden = list.length < 3;
+        window.addEventListener("hashchange", function () { readPair(list.length); show(); });
+        // get the others ready, so picking one is instant
+        list.forEach(function (p, i) { if (i !== L && i !== R) new Image().src = p.url; });
 
         var msLeft = d.expiresAt * 1000 - Date.now();
         var when;
@@ -888,13 +1396,20 @@
         }
         var hint = $("sharedHint");
         hint.textContent = "expires in " + when +
-          "  \u00b7  scroll or pinch to zoom, drag to pan, double-click to reset";
+          (shared.length > 2 ? "  \u00b7  click a name in the corner to pick another picture" : "  \u00b7  scroll or pinch to zoom, drag to pan, double-click to reset");
         hint.classList.add("show");
         setTimeout(function () { hint.classList.remove("show"); }, 6000);
       })
       .catch(function (e) { showError(e.message); });
   } else {
     loadSampleImages();
+  }
+
+  // the panel gets taller when a link shows up
+  makeRoom(true);
+  if (window.ResizeObserver) {
+    var watch = new ResizeObserver(function () { if (spaceNeeded() !== panelGoal) makeRoom(); });
+    watch.observe(panel);
   }
 })();
 </script>
